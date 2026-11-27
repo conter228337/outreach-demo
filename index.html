@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Демо: бот записи на приём</title>
+<style>
+  :root { --bg:#0e1116; --card:#171c24; --line:#252c38; --text:#e8ecf3; --dim:#93a0b4; --accent:#2f9e6e; --accent2:#3aa3ff; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { background:var(--bg); color:var(--text); font:16px/1.5 "Segoe UI",system-ui,sans-serif; min-height:100vh; }
+  .wrap { max-width:1100px; margin:0 auto; padding:32px 20px 60px; }
+  header { padding:28px 0 8px; }
+  h1 { font-size:26px; font-weight:600; }
+  .sub { color:var(--dim); margin-top:6px; max-width:640px; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:28px; margin-top:32px; }
+  @media (max-width:800px) { .grid { grid-template-columns:1fr; } }
+  .phone { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px; height:560px; display:flex; flex-direction:column; }
+  .head { display:flex; align-items:center; gap:12px; padding-bottom:14px; border-bottom:1px solid var(--line); }
+  .ava { width:38px; height:38px; border-radius:50%; background:linear-gradient(135deg,#2f9e6e,#3aa3ff); display:flex; align-items:center; justify-content:center; font-weight:700; }
+  .who b { display:block; font-size:15px; }
+  .who span { color:var(--accent); font-size:12px; }
+  .chat { flex:1; overflow-y:auto; padding:16px 0; display:flex; flex-direction:column; gap:10px; }
+  .msg { max-width:82%; padding:10px 14px; border-radius:14px; white-space:pre-wrap; }
+  .bot { background:#20262f; align-self:flex-start; border-bottom-left-radius:4px; }
+  .usr { background:var(--accent2); color:#fff; align-self:flex-end; border-bottom-right-radius:4px; }
+  .input { display:flex; gap:8px; padding-top:14px; border-top:1px solid var(--line); }
+  .input input { flex:1; background:#0b0e13; border:1px solid var(--line); color:var(--text); border-radius:10px; padding:12px 14px; font-size:15px; outline:none; }
+  .input button { background:var(--accent); border:0; color:#fff; border-radius:10px; padding:0 22px; font-size:15px; cursor:pointer; }
+  .input button:hover { filter:brightness(1.1); }
+  .panel { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:24px; }
+  .panel h2 { font-size:18px; font-weight:600; margin-bottom:14px; }
+  .panel p { color:var(--dim); margin-bottom:10px; }
+  .lead { background:#10141b; border:1px solid var(--line); border-radius:12px; padding:16px; margin-top:18px; font-size:14px; }
+  .lead b { color:var(--accent); }
+  .lead div { margin:6px 0; }
+  .lead .lbl { color:var(--dim); display:inline-block; width:140px; }
+  .toast { position:fixed; left:50%; bottom:28px; transform:translateX(-50%); background:var(--accent); color:#fff; padding:12px 24px; border-radius:12px; opacity:0; transition:.3s; pointer-events:none; }
+  .toast.show { opacity:1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Демо: бот записи на приём</h1>
+    <div class="sub">Слева — что видит пациент. Справа — что получает клиника. Отвечает бот за 8 секунд, круглосуточно. Напишите что-нибудь как пациент.</div>
+  </header>
+  <div class="grid">
+    <div class="phone">
+      <div class="head">
+        <div class="ava">Д</div>
+        <div class="who"><b>Дента-Эль, запись</b><span>онлайн</span></div>
+      </div>
+      <div class="chat" id="chat"></div>
+      <div class="input">
+        <input id="box" placeholder="болит зуб, когда можно, цена..." autofocus>
+        <button onclick="send()">Отправить</button>
+      </div>
+    </div>
+    <div class="panel">
+      <h2>Панель клиники</h2>
+      <p>Каждый диалог заканчивается заявкой с готовым текстом. Администратору остаётся позвонить и подтвердить окно.</p>
+      <div class="lead">
+        <div><span class="lbl">Пациент</span><b id="leadName">—</b></div>
+        <div><span class="lbl">Телефон</span><b id="leadPhone">—</b></div>
+        <div><span class="lbl">Проблема</span><span id="leadIssue">—</span></div>
+        <div><span class="lbl">Срочность</span><span id="leadUrgent">—</span></div>
+        <div><span class="lbl">Желаемое окно</span><span id="leadSlot">—</span></div>
+        <div><span class="lbl">Статус</span><b id="leadStatus">ожидает</b></div>
+      </div>
+      <p style="margin-top:22px">Что делает бот: отвечает за 8 секунд и ночью, уточняет проблему и срочность, показывает свободные окна, забирает имя и телефон, передаёт заявку администратору. Работает в вотсапе, телеграме и на сайте.</p>
+      <p>Подключение — один день, без замены CRM. Первый месяц бесплатно, дальше 4 900 ₽/мес.</p>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast">Заявка отправлена администратору</div>
+<script>
+const chat = document.getElementById("chat");
+const box = document.getElementById("box");
+const state = { step: 0, issue: "", urgent: "", slot: "", name: "", phone: "" };
+
+function add(text, who) {
+  const el = document.createElement("div");
+  el.className = "msg " + who;
+  el.textContent = text;
+  chat.appendChild(el);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function bot(text, delay) {
+  setTimeout(() => add(text, "bot"), delay || 900);
+}
+
+const SLOTS = ["сегодня 16:30", "завтра 10:00", "завтра 14:20"];
+
+function reply(text) {
+  if (state.step === 0) {
+    state.issue = text;
+    state.step = 1;
+    bot("Понял. Это остро — нужно срочно сегодня, или можно на ближайшие дни?");
+  } else if (state.step === 1) {
+    state.urgent = /срочн|сейчас|сегодня|болит|остро|темпер/i.test(text) ? "срочно" : "планово";
+    state.step = 2;
+    const slots = state.urgent === "срочно" ? [SLOTS[0], SLOTS[2]] : SLOTS;
+    bot("Есть окна: " + slots.join(", ") + ". Какое удобнее?");
+  } else if (state.step === 2) {
+    state.slot = text;
+    state.step = 3;
+    bot("Записал предварительное время: " + text + ". Как вас зовут?");
+  } else if (state.step === 3) {
+    state.name = text;
+    state.step = 4;
+    bot("Спасибо, " + text + ". Оставьте телефон — администратор подтвердит запись.");
+  } else if (state.step === 4) {
+    state.phone = text;
+    state.step = 5;
+    fillLead();
+    toast();
+    bot("Готово. Заявка у администратора — перезвонит в течение 15 минут и подтвердит время.");
+  } else {
+    bot("Заявка уже у администратора. Время поменялось — напишите, перенесём.");
+  }
+}
+
+function fillLead() {
+  document.getElementById("leadName").textContent = state.name;
+  document.getElementById("leadPhone").textContent = state.phone;
+  document.getElementById("leadIssue").textContent = state.issue;
+  document.getElementById("leadUrgent").textContent = state.urgent;
+  document.getElementById("leadSlot").textContent = state.slot;
+  document.getElementById("leadStatus").textContent = "новая заявка";
+}
+
+function toast() {
+  const t = document.getElementById("toast");
+  t.classList.add("show");
+  setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+function send() {
+  const text = box.value.trim();
+  if (!text) return;
+  add(text, "usr");
+  box.value = "";
+  reply(text);
+}
+
+box.addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+
+add("Здравствуйте! Это клиника Дента-Эль. Опишите, что беспокоит — подберу ближайшее свободное время.", "bot");
+</script>
+</body>
+</html>
